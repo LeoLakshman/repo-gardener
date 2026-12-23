@@ -85,6 +85,7 @@ test("applyGardenStamp inserts and replaces existing maintenance block cleanly w
     totalChecks: 5,
   });
   assert.equal((second.match(/<!-- repo-gardener:start -->/g) || []).length, 1);
+  assert.equal((second.match(/^---$/gm) || []).length, 1);
   assert.match(second, /Last verified: 2026-12-24 09:00 UTC/);
 });
 

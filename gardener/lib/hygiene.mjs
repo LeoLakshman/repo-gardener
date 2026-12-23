@@ -161,11 +161,11 @@ export function auditReadmeStructure(content) {
  * Update a clean bounded maintenance stamp block in README.md with verified check results.
  */
 export function applyGardenStamp(content, { timestampLabel, docsAudited, checksPassed, totalChecks }) {
-  const stampRegex = new RegExp(`\\n*${STAMP_START}[\\s\\S]*?${STAMP_END}\\n*`, "g");
-  const baseBody = content.replace(stampRegex, "").replace(/\n+$/g, "");
+  const stampRegex = new RegExp(`(?:\\n+---)*\\n*${STAMP_START}[\\s\\S]*?${STAMP_END}\\n*`, "g");
+  const baseBody = content.replace(stampRegex, "").replace(/(?:\n+---)+\s*$/g, "").replace(/\n+$/g, "");
   const stampLine = `<sub>Automated hygiene check by **repo-gardener** · Last verified: ${timestampLabel} · Markdown docs audited: ${docsAudited} · Checks passed: ${checksPassed}/${totalChecks}</sub>`;
-  const block = `${STAMP_START}\n${stampLine}\n${STAMP_END}\n`;
-  return baseBody ? `${baseBody}\n\n---\n\n${block}` : block;
+  const block = `${STAMP_START}\n---\n\n${stampLine}\n${STAMP_END}\n`;
+  return baseBody ? `${baseBody}\n\n${block}` : block;
 }
 
 /**
