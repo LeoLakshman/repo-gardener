@@ -1,0 +1,22 @@
+{
+  "name": "repo-gardener",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Automated daily repository hygiene orchestrator and live Render progress dashboard for LeoLakshman.",
+  "scripts": {
+    "garden": "node gardener/scripts/maintain.mjs",
+    "dry-run": "node gardener/scripts/maintain.mjs --dry-run",
+    "test": "node --test gardener/tests/*.test.mjs",
+    "check": "node --check gardener/scripts/maintain.mjs && node --check gardener/lib/rotation.mjs && node --check gardener/lib/hygiene.mjs && node --check gardener/lib/github.mjs",
+    "dashboard:install": "npm --prefix dashboard ci",
+    "dashboard:sync-data": "node gardener/scripts/sync-dashboard-data.mjs",
+    "dashboard:dev": "npm run dashboard:sync-data && npm --prefix dashboard run dev",
+    "dashboard:build": "npm run dashboard:sync-data && npm --prefix dashboard run build",
+    "dashboard:preview": "npm --prefix dashboard run preview",
+    "ci": "npm run check && npm test && npm run dashboard:build"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "repo-gardener-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sync-data": "node ../gardener/scripts/sync-dashboard-data.mjs",
+    "dev": "node ../gardener/scripts/sync-dashboard-data.mjs && vite",
+    "build": "node ../gardener/scripts/sync-dashboard-data.mjs && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.6",
+    "@vitejs/plugin-react": "^4.4.1",
+    "tailwindcss": "^4.1.6",
+    "vite": "^6.3.5"
+  }
+}

@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Validate JSON config, state, and log files
+        run: |
+          node -e '
+            const fs = require("fs");
+            for (const p of ["config/repos.json", "state/rotation.json", "logs/runs.json"]) {
+              JSON.parse(fs.readFileSync(p, "utf8"));
+            }
+            console.log("All JSON manifests valid.");
+          '
+
+      - name: Syntax check and run gardener unit tests
+        run: |
+          npm run check
+          npm test
+
+      - name: Install dashboard dependencies and build static bundle
+        run: |
+          cd dashboard
+          npm ci
+          npm run build

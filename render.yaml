@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: repo-gardener-dashboard
+    runtime: static
+    buildCommand: cd dashboard && npm ci && npm run build
+    staticPublishPath: dashboard/dist
+    autoDeployTrigger: commit

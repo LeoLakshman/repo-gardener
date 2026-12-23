@@ -1,0 +1,68 @@
+name: Daily Repo Gardener
+
+on:
+  schedule:
+    # Runs daily at 09:00 UTC
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: "Optional specific repository name override (under LeoLakshman)"
+        required: false
+        type: string
+        default: ""
+      dry_run:
+        description: "Run hygiene checks in read-only dry-run mode without opening PRs or committing state"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: repo-gardener-rotation
+  cancel-in-progress: false
+
+jobs:
+  garden:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo-gardener
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run repository hygiene maintenance
+        env:
+          GH_TOKEN: ${{ secrets.GARDEN_TOKEN }}
+          INPUT_REPO: ${{ inputs.repo }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          ARGS=()
+          if [ -n "$INPUT_REPO" ]; then
+            ARGS+=("--repo" "$INPUT_REPO")
+          fi
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            ARGS+=("--dry-run")
+          fi
+          node gardener/scripts/maintain.mjs "${ARGS[@]}"
+
+      - name: Commit updated rotation state & audit logs
+        if: always() && inputs.dry_run != true
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state/rotation.json logs/runs.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(gardener): update rotation state and run audit log"
+            git push origin HEAD:main
+          else
+            echo "No rotation or audit log changes to commit."
+          fi
