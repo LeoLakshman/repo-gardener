@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { isAllowlistedPath } from "./hygiene.mjs";
 
 const PROTECTED_BRANCHES = new Set(["main", "master"]);
 
@@ -29,38 +30,76 @@ export function cloneRepoToTemp(owner, repoName, token, targetDir, baseBranch = 
   }
 }
 
+function stageVerifiedFiles(repoDir, filesToStage, explicitAllowlist = []) {
+  for (const relPath of filesToStage) {
+    if (!isAllowlistedPath(relPath, explicitAllowlist)) {
+      throw new Error(`Refusing to stage non-allowlisted path '${relPath}'`);
+    }
+    runGit(["add", "--", relPath], repoDir);
+  }
+  return runGit(["diff", "--cached", "--name-only"], repoDir);
+}
+
 export function commitAndPushBranch({
   repoDir,
   branchName,
   commitMessage,
   filesToStage,
+  explicitAllowlist = [],
 }) {
   if (PROTECTED_BRANCHES.has(branchName)) {
-    throw new Error(`Refusing to push directly to protected branch '${branchName}'`);
+    throw new Error(`Refusing to use commitAndPushBranch on protected branch '${branchName}'`);
   }
 
   runGit(["config", "user.name", "repo-gardener[bot]"], repoDir);
   runGit(["config", "user.email", "repo-gardener[bot]@users.noreply.github.com"], repoDir);
   runGit(["checkout", "-B", branchName], repoDir);
 
-  for (const relPath of filesToStage) {
-    runGit(["add", "--", relPath], repoDir);
-  }
-
-  const staged = runGit(["diff", "--cached", "--name-only"], repoDir);
+  const staged = stageVerifiedFiles(repoDir, filesToStage, explicitAllowlist);
   if (!staged) {
     return { pushed: false };
   }
 
   runGit(["commit", "-m", commitMessage], repoDir);
-  // Never force-push to any branch
+  // Never force-push
   runGit(["push", "origin", branchName], repoDir);
   return { pushed: true };
 }
 
-async function githubRequest(url, token, options = {}) {
+/**
+ * Commit and fast-forward push allowlisted hygiene changes directly to `baseBranch`
+ * when configured for unattended direct mode ("mode": "direct"). Never force-pushes.
+ */
+export function pushDirectCommit({
+  repoDir,
+  baseBranch = "main",
+  commitMessage,
+  filesToStage,
+  explicitAllowlist = [],
+}) {
+  runGit(["config", "user.name", "repo-gardener[bot]"], repoDir);
+  runGit(["config", "user.email", "repo-gardener[bot]@users.noreply.github.com"], repoDir);
+
+  const staged = stageVerifiedFiles(repoDir, filesToStage, explicitAllowlist);
+  if (!staged) {
+    return { pushed: false, commitSha: null };
+  }
+
+  runGit(["commit", "-m", commitMessage], repoDir);
+  try {
+    runGit(["push", "origin", `HEAD:${baseBranch}`], repoDir);
+  } catch {
+    // Rebase once on fast-forward conflict, never force-push
+    runGit(["pull", "--rebase", "origin", baseBranch], repoDir);
+    runGit(["push", "origin", `HEAD:${baseBranch}`], repoDir);
+  }
+  const commitSha = runGit(["rev-parse", "--short", "HEAD"], repoDir);
+  return { pushed: true, commitSha };
+}
+
+export async function githubRequest(url, token, options = {}) {
   if (!token) {
-    throw new Error("GH_TOKEN / GARDEN_TOKEN is required for GitHub API mutations.");
+    throw new Error("GH_TOKEN / GARDEN_TOKEN is required for GitHub API calls.");
   }
 
   const res = await fetch(url, {
@@ -77,6 +116,9 @@ async function githubRequest(url, token, options = {}) {
   if (!res.ok) {
     const body = await res.text();
     throw new Error(`GitHub API ${res.status} for ${url}: ${body}`);
+  }
+  if (res.status === 204) {
+    return {};
   }
   return res.json();
 }
@@ -187,4 +229,41 @@ export async function createOrFindPullRequest({
     }),
   });
   return created.html_url;
+}
+
+export async function triggerWorkflowDispatch({
+  owner,
+  repo = "repo-gardener",
+  workflowFile = "daily-garden.yml",
+  ref = "main",
+  inputs = {},
+  token,
+}) {
+  const url = `https://api.github.com/repos/${owner}/${repo}/actions/workflows/${workflowFile}/dispatches`;
+  await githubRequest(url, token, {
+    method: "POST",
+    body: JSON.stringify({ ref, inputs }),
+  });
+  return { dispatched: true, workflow: workflowFile, ref, inputs };
+}
+
+export async function listWorkflowRuns({
+  owner,
+  repo = "repo-gardener",
+  workflowFile = "daily-garden.yml",
+  token,
+  perPage = 8,
+}) {
+  const url = `https://api.github.com/repos/${owner}/${repo}/actions/workflows/${workflowFile}/runs?per_page=${perPage}`;
+  const data = await githubRequest(url, token, { method: "GET" });
+  return (data.workflow_runs || []).map((r) => ({
+    id: r.id,
+    status: r.status,
+    conclusion: r.conclusion,
+    event: r.event,
+    htmlUrl: r.html_url,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    displayTitle: r.display_title,
+  }));
 }

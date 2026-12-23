@@ -2,17 +2,36 @@ name: Daily Repo Gardener
 
 on:
   schedule:
-    # Runs daily at 09:00 UTC
+    # Runs daily at 09:00 UTC automatically
     - cron: "0 9 * * *"
   workflow_dispatch:
     inputs:
+      scope:
+        description: "Maintenance scope: next (rotation), repo (single target), or all (every enabled repo)"
+        required: false
+        type: choice
+        options:
+          - next
+          - repo
+          - all
+        default: next
       repo:
-        description: "Optional specific repository name override (under LeoLakshman)"
+        description: "Target repository name (used when scope is 'repo')"
         required: false
         type: string
         default: ""
+      mode:
+        description: "Override commit mode (config, direct, pr, branch)"
+        required: false
+        type: choice
+        options:
+          - config
+          - direct
+          - pr
+          - branch
+        default: config
       dry_run:
-        description: "Run hygiene checks in read-only dry-run mode without opening PRs or committing state"
+        description: "Preview checks without modifying repositories or committing state"
         required: false
         type: boolean
         default: false
@@ -42,12 +61,19 @@ jobs:
       - name: Run repository hygiene maintenance
         env:
           GH_TOKEN: ${{ secrets.GARDEN_TOKEN }}
+          INPUT_SCOPE: ${{ inputs.scope }}
           INPUT_REPO: ${{ inputs.repo }}
+          INPUT_MODE: ${{ inputs.mode }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
         run: |
           ARGS=()
-          if [ -n "$INPUT_REPO" ]; then
+          if [ "$INPUT_SCOPE" = "all" ]; then
+            ARGS+=("--all")
+          elif [ -n "$INPUT_REPO" ]; then
             ARGS+=("--repo" "$INPUT_REPO")
+          fi
+          if [ -n "$INPUT_MODE" ] && [ "$INPUT_MODE" != "config" ]; then
+            ARGS+=("--mode" "$INPUT_MODE")
           fi
           if [ "$INPUT_DRY_RUN" = "true" ]; then
             ARGS+=("--dry-run")
@@ -61,7 +87,8 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add state/rotation.json logs/runs.json
           if ! git diff --cached --quiet; then
-            git commit -m "chore(gardener): update rotation state and run audit log"
+            git commit -m "chore(gardener): record maintenance run in rotation state & audit log"
+            git pull --rebase origin main
             git push origin HEAD:main
           else
             echo "No rotation or audit log changes to commit."

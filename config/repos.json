@@ -6,8 +6,9 @@
     {
       "name": "retail-demand-forecast-lakehouse",
       "enabled": true,
-      "mode": "pr",
+      "mode": "direct",
       "allowFormatting": true,
+      "updateGardenStamp": true,
       "syncMetadata": true,
       "topics": ["python", "prophet", "xgboost", "duckdb", "dbt", "fastapi", "streamlit"],
       "description": "AI-Driven Retail Demand Forecasting & Medallion Lakehouse (Prophet, XGBoost, DuckDB/dbt, Great Expectations, FastAPI, Streamlit BI)"
@@ -15,8 +16,9 @@
     {
       "name": "geospatial-supply-chain-streaming",
       "enabled": true,
-      "mode": "pr",
+      "mode": "direct",
       "allowFormatting": true,
+      "updateGardenStamp": true,
       "syncMetadata": true,
       "topics": ["kafka", "pyspark", "gis", "great-expectations", "airflow", "duckdb", "fastapi", "streamlit"],
       "description": "Real-Time Geospatial Supply Chain & Data Quality Platform (Kafka, PySpark, GIS, Great Expectations, Airflow/Dagster, Redshift/BigQuery SQL, FastAPI, Streamlit)"
@@ -24,8 +26,9 @@
     {
       "name": "crm-revenue-bi-analytics",
       "enabled": true,
-      "mode": "pr",
+      "mode": "direct",
       "allowFormatting": true,
+      "updateGardenStamp": true,
       "syncMetadata": true,
       "topics": ["salesforce", "sql", "dbt", "scikit-learn", "r", "excel", "fastapi", "streamlit"],
       "description": "Salesforce CRM & Multi-Cloud Revenue Intelligence Hub (Salesforce, SQL/SSMS, dbt, Scikit-learn, R, Excel, Power BI/Looker-style BI)"
@@ -33,72 +36,81 @@
     {
       "name": "orderflow-dotnet-react",
       "enabled": true,
-      "mode": "pr",
+      "mode": "direct",
       "allowFormatting": true,
+      "updateGardenStamp": true,
       "syncMetadata": false,
       "topics": ["dotnet", "csharp", "react", "typescript", "redis", "ef-core"]
     },
     {
       "name": "cloud-native-microservices-iac",
       "enabled": true,
-      "mode": "pr",
+      "mode": "direct",
       "allowFormatting": true,
+      "updateGardenStamp": true,
       "syncMetadata": false,
       "topics": ["terraform", "fastapi", "dotnet", "redis", "microservices", "cicd"]
     },
     {
       "name": "cloud-dw-rag-analytics",
       "enabled": true,
-      "mode": "pr",
+      "mode": "direct",
       "allowFormatting": true,
+      "updateGardenStamp": true,
       "syncMetadata": false,
       "topics": ["snowflake", "duckdb", "rag", "streamlit", "elt"]
     },
     {
       "name": "service-health-incident-monitor",
       "enabled": true,
-      "mode": "pr",
+      "mode": "direct",
       "allowFormatting": true,
+      "updateGardenStamp": true,
       "syncMetadata": false,
       "topics": ["monitoring", "bash", "python", "sre", "incident-management"]
     },
     {
       "name": "strata-ops-travel-disruptions",
       "enabled": true,
-      "mode": "pr",
+      "mode": "direct",
       "allowFormatting": true,
+      "updateGardenStamp": true,
       "syncMetadata": false,
       "topics": ["travel-ops", "analytics", "dashboard", "python"]
     },
     {
       "name": "ttu-factbook-trends-tester",
       "enabled": true,
-      "mode": "pr",
+      "mode": "direct",
       "allowFormatting": true,
+      "updateGardenStamp": true,
       "syncMetadata": false,
       "topics": ["testing", "qa", "automation", "dashboard"]
     },
     {
       "name": "TTU-PhD-Around-the-Global-byLeo",
       "enabled": true,
-      "mode": "pr",
+      "mode": "direct",
       "allowFormatting": true,
+      "updateGardenStamp": true,
       "syncMetadata": false,
       "topics": ["globe-gl", "threejs", "geospatial", "visualization"]
     },
     {
       "name": "Visual-OS-Scheduler",
       "enabled": true,
-      "mode": "pr",
+      "mode": "direct",
       "allowFormatting": true,
+      "updateGardenStamp": true,
       "syncMetadata": false,
       "topics": ["operating-systems", "scheduling", "visualization", "javascript"]
     },
     {
       "name": "Magical-Garden",
       "enabled": true,
-      "mode": "pr",
+      "mode": "direct",
       "allowFormatting": true,
+      "updateGardenStamp": true,
       "syncMetadata": false,
       "topics": ["html5", "css3", "javascript", "interactive"]
     }

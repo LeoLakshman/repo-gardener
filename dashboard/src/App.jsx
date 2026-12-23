@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
+  AlertTriangle,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -8,7 +9,9 @@ import {
   ExternalLink,
   FileText,
   Filter,
+  GitCommitHorizontal,
   GitPullRequest,
+  Play,
   RefreshCw,
   ShieldCheck,
   Sprout,
@@ -39,6 +42,9 @@ function StatusBadge({ status }) {
     updated: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
     "no-op": "bg-sky-500/15 text-sky-300 border-sky-500/30",
     failed: "bg-rose-500/15 text-rose-300 border-rose-500/30",
+    completed: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+    in_progress: "bg-amber-500/15 text-amber-300 border-amber-500/30",
+    queued: "bg-sky-500/15 text-sky-300 border-sky-500/30",
   };
   const icons = {
     updated: <CheckCircle2 className="h-3.5 w-3.5" />,
@@ -69,43 +75,67 @@ export default function App() {
   const [runs, setRuns] = useState([]);
   const [rotation, setRotation] = useState({ lastIndex: -1, lastRunAt: null, history: [] });
   const [config, setConfig] = useState({ owner: "LeoLakshman", repos: [] });
+  const [workflowRuns, setWorkflowRuns] = useState([]);
+  const [hasServerToken, setHasServerToken] = useState(null);
   const [dataSource, setDataSource] = useState("loading");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  // Instant trigger state
+  const [scope, setScope] = useState("next");
+  const [targetRepo, setTargetRepo] = useState("");
+  const [runMode, setRunMode] = useState("direct");
+  const [dryRun, setDryRun] = useState(false);
+  const [dispatching, setDispatching] = useState(false);
+  const [dispatchBanner, setDispatchBanner] = useState(null);
+
+  // Filters
   const [repoFilter, setRepoFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [dateFilter, setDateFilter] = useState("");
   const [expandedRunId, setExpandedRunId] = useState(null);
 
-  async function loadAll({ preferRemote = false } = {}) {
+  async function loadAll() {
     setLoading(true);
     setError("");
     try {
-      const fetchOne = async (localPath, rawPath) => {
-        if (preferRemote) {
-          try {
-            const remoteRes = await fetch(`${RAW_BASE}/${rawPath}`, { cache: "no-store" });
-            if (remoteRes.ok) {
-              return { data: await remoteRes.json(), source: "github-raw" };
-            }
-          } catch {
-            // Fall through to bundled local snapshot
-          }
+      let loadedFromServer = false;
+      try {
+        const stateRes = await fetch("/api/state", { cache: "no-store" });
+        if (stateRes.ok) {
+          const payload = await stateRes.json();
+          setRuns(Array.isArray(payload.runs) ? payload.runs : []);
+          setRotation(payload.rotation || {});
+          setConfig(payload.config || { owner: "LeoLakshman", repos: [] });
+          setHasServerToken(Boolean(payload.hasToken));
+          setDataSource(payload.source || "server");
+          loadedFromServer = true;
         }
-        return fetchJsonWithFallback(localPath, `${RAW_BASE}/${rawPath}`);
-      };
+      } catch {
+        // Fall through to bundled static assets
+      }
 
-      const [runsRes, rotRes, cfgRes] = await Promise.all([
-        fetchOne("./data/runs.json", "logs/runs.json"),
-        fetchOne("./data/rotation.json", "state/rotation.json"),
-        fetchOne("./data/repos.json", "config/repos.json"),
-      ]);
+      if (!loadedFromServer) {
+        const [runsRes, rotRes, cfgRes] = await Promise.all([
+          fetchJsonWithFallback("./data/runs.json", `${RAW_BASE}/logs/runs.json`),
+          fetchJsonWithFallback("./data/rotation.json", `${RAW_BASE}/state/rotation.json`),
+          fetchJsonWithFallback("./data/repos.json", `${RAW_BASE}/config/repos.json`),
+        ]);
+        setRuns(Array.isArray(runsRes.data) ? runsRes.data : []);
+        setRotation(rotRes.data || {});
+        setConfig(cfgRes.data || { owner: "LeoLakshman", repos: [] });
+        setDataSource(runsRes.source);
+      }
 
-      setRuns(Array.isArray(runsRes.data) ? runsRes.data : []);
-      setRotation(rotRes.data || {});
-      setConfig(cfgRes.data || { owner: "LeoLakshman", repos: [] });
-      setDataSource(runsRes.source);
+      try {
+        const wfRes = await fetch("/api/workflows", { cache: "no-store" });
+        if (wfRes.ok) {
+          const wfJson = await wfRes.json();
+          setWorkflowRuns(Array.isArray(wfJson.runs) ? wfJson.runs : []);
+        }
+      } catch {
+        // Ignore if running without control API
+      }
     } catch (err) {
       setError(err.message || "Failed to load repo-gardener state.");
     } finally {
@@ -116,6 +146,65 @@ export default function App() {
   useEffect(() => {
     loadAll();
   }, []);
+
+  const enabledRepos = useMemo(
+    () => (config?.repos || []).filter((r) => r.enabled !== false),
+    [config]
+  );
+
+  useEffect(() => {
+    if (!targetRepo && enabledRepos.length > 0) {
+      setTargetRepo(enabledRepos[0].name);
+    }
+  }, [enabledRepos, targetRepo]);
+
+  // Poll workflow status while a GitHub Action is active
+  const hasActiveWorkflow = workflowRuns.some((w) => w.status === "queued" || w.status === "in_progress");
+  useEffect(() => {
+    if (!hasActiveWorkflow) return undefined;
+    const id = setInterval(() => {
+      loadAll();
+    }, 5000);
+    return () => clearInterval(id);
+  }, [hasActiveWorkflow]);
+
+  async function handleStartMaintenance() {
+    setDispatching(true);
+    setDispatchBanner(null);
+    try {
+      const res = await fetch("/api/dispatch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scope,
+          repo: scope === "repo" ? targetRepo : "",
+          mode: runMode,
+          dryRun,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setDispatchBanner({
+          type: "error",
+          message: data.error || "Failed to start maintenance workflow.",
+          needsToken: Boolean(data.needsToken),
+        });
+      } else {
+        setDispatchBanner({
+          type: "success",
+          message: `${data.message} Polling GitHub Actions status automatically...`,
+        });
+        setTimeout(() => loadAll(), 2500);
+      }
+    } catch (err) {
+      setDispatchBanner({
+        type: "error",
+        message: err.message || "Control API unreachable.",
+      });
+    } finally {
+      setDispatching(false);
+    }
+  }
 
   const orderedRuns = useMemo(() => [...runs].reverse(), [runs]);
 
@@ -131,13 +220,12 @@ export default function App() {
   const kpis = useMemo(() => {
     const totalRuns = runs.length;
     const reposMaintained = new Set(runs.map((r) => r.repo)).size;
+    const directCommits = runs.filter((r) => r.status === "updated" && r.mode === "direct").length;
     const prsOpened = runs.filter((r) => r.status === "updated" && r.mode === "pr").length;
     const lastRun = orderedRuns[0] || null;
     const nextRepo = computeNextInRotation(config, rotation);
-    return { totalRuns, reposMaintained, prsOpened, lastRun, nextRepo };
+    return { totalRuns, reposMaintained, directCommits, prsOpened, lastRun, nextRepo };
   }, [runs, orderedRuns, config, rotation]);
-
-  const enabledRepos = (config?.repos || []).filter((r) => r.enabled !== false);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
@@ -152,7 +240,7 @@ export default function App() {
                 Repo Gardener
               </h1>
               <p className="text-xs text-slate-400">
-                Daily Automated Repository Hygiene · Owner:{" "}
+                Autonomous Daily Maintenance & Instant Hygiene Console · Owner:{" "}
                 <span className="font-mono text-emerald-300">{config.owner || "LeoLakshman"}</span>
               </p>
             </div>
@@ -164,11 +252,11 @@ export default function App() {
             </span>
             <button
               type="button"
-              onClick={() => loadAll({ preferRemote: true })}
+              onClick={loadAll}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-emerald-500/50 hover:text-white"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-              Sync GitHub Raw
+              Refresh Live
             </button>
           </div>
         </div>
@@ -180,6 +268,154 @@ export default function App() {
             {error}
           </div>
         )}
+
+        {/* Instant Maintenance Control Panel */}
+        <section className="rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950/30 p-5 shadow-lg shadow-emerald-950/20">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+                <Play className="h-4 w-4 text-emerald-400" />
+                Instant Maintenance Launcher
+              </h2>
+              <p className="mt-1 text-xs text-slate-400">
+                Run automated Markdown hygiene & verification stamp tweaks immediately — one project, the next in rotation, or all {enabledRepos.length} repositories at once — or let the daily 09:00 UTC schedule run unattended.
+              </p>
+            </div>
+
+            {hasServerToken !== null && (
+              <span
+                className={`rounded-full border px-3 py-1 text-xs font-medium ${
+                  hasServerToken
+                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                    : "border-amber-500/30 bg-amber-500/10 text-amber-200"
+                }`}
+              >
+                {hasServerToken ? "Runner Token Ready" : "Set GARDEN_TOKEN on Render"}
+              </span>
+            )}
+          </div>
+
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <div>
+              <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                Target Scope
+              </label>
+              <select
+                value={scope}
+                onChange={(e) => setScope(e.target.value)}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+              >
+                <option value="next">Next in Rotation ({kpis.nextRepo})</option>
+                <option value="repo">Single Project</option>
+                <option value="all">All Projects at Once ({enabledRepos.length})</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                Repository
+              </label>
+              <select
+                value={targetRepo}
+                onChange={(e) => setTargetRepo(e.target.value)}
+                disabled={scope !== "repo"}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 disabled:opacity-40 focus:border-emerald-500 focus:outline-none"
+              >
+                {enabledRepos.map((r) => (
+                  <option key={r.name} value={r.name}>
+                    {r.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                Apply Mode
+              </label>
+              <select
+                value={runMode}
+                onChange={(e) => setRunMode(e.target.value)}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+              >
+                <option value="direct">Direct Auto-Commit (No Approval)</option>
+                <option value="pr">Open Pull Request</option>
+                <option value="branch">Commit to Non-Main Branch</option>
+              </select>
+            </div>
+
+            <div className="flex items-end pb-2">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={dryRun}
+                  onChange={(e) => setDryRun(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-emerald-500 focus:ring-emerald-500"
+                />
+                Dry Run Only (Preview)
+              </label>
+            </div>
+
+            <div className="flex items-end">
+              <button
+                type="button"
+                disabled={dispatching}
+                onClick={handleStartMaintenance}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 shadow transition hover:bg-emerald-400 disabled:opacity-50"
+              >
+                <Play className={`h-3.5 w-3.5 ${dispatching ? "animate-pulse" : ""}`} />
+                {dispatching
+                  ? "Starting..."
+                  : scope === "all"
+                    ? `Maintain All ${enabledRepos.length} Repos`
+                    : "Start Maintenance Now"}
+              </button>
+            </div>
+          </div>
+
+          {dispatchBanner && (
+            <div
+              className={`mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 text-xs ${
+                dispatchBanner.type === "success"
+                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
+                  : "border-amber-500/40 bg-amber-500/10 text-amber-200"
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                {dispatchBanner.type === "error" && <AlertTriangle className="h-4 w-4 shrink-0" />}
+                <span>{dispatchBanner.message}</span>
+              </div>
+              <a
+                href={`https://github.com/${config.owner || "LeoLakshman"}/repo-gardener/actions/workflows/daily-garden.yml`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-medium underline"
+              >
+                Open GitHub Actions
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            </div>
+          )}
+
+          {workflowRuns.length > 0 && (
+            <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-800/80 pt-3 text-xs text-slate-400">
+              <span className="font-medium text-slate-300">Latest GitHub Actions Runs:</span>
+              {workflowRuns.slice(0, 4).map((wf) => (
+                <a
+                  key={wf.id}
+                  href={wf.htmlUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-950/70 px-2.5 py-1 text-[11px] hover:border-emerald-500/40"
+                >
+                  <StatusBadge status={wf.conclusion || wf.status} />
+                  <span className="text-slate-300">{wf.event}</span>
+                  <ExternalLink className="h-3 w-3 text-slate-500" />
+                </a>
+              ))}
+            </div>
+          )}
+        </section>
 
         {/* KPI Cards */}
         <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
@@ -205,11 +441,14 @@ export default function App() {
 
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
             <div className="flex items-center justify-between text-xs text-slate-400">
-              <span>PRs Opened</span>
-              <GitPullRequest className="h-4 w-4 text-violet-400" />
+              <span>Direct / PR Updates</span>
+              <GitCommitHorizontal className="h-4 w-4 text-violet-400" />
             </div>
-            <p className="mt-2 text-2xl font-semibold text-white">{kpis.prsOpened}</p>
-            <p className="mt-1 text-xs text-slate-500">Non-main branches only</p>
+            <p className="mt-2 text-2xl font-semibold text-white">
+              {kpis.directCommits}{" "}
+              <span className="text-xs font-normal text-slate-400">direct · {kpis.prsOpened} PR</span>
+            </p>
+            <p className="mt-1 text-xs text-slate-500">Automated commits & PRs</p>
           </div>
 
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
@@ -225,7 +464,7 @@ export default function App() {
               )}
             </div>
             <p className="mt-2 truncate text-xs text-slate-500">
-              {kpis.lastRun ? kpis.lastRun.repo : "Schedule: Daily UTC"}
+              {kpis.lastRun ? kpis.lastRun.repo : "Schedule: Daily 09:00 UTC"}
             </p>
           </div>
 
@@ -313,8 +552,7 @@ export default function App() {
                   No hygiene runs recorded yet
                 </p>
                 <p className="mt-1 text-xs text-slate-400">
-                  Trigger <code className="text-emerald-300">daily-garden.yml</code> in GitHub Actions or run{" "}
-                  <code className="text-emerald-300">npm run garden</code> to populate the audit feed.
+                  Click <strong className="text-emerald-300">Start Maintenance Now</strong> above or let the daily 09:00 UTC automation populate this audit feed.
                 </p>
               </div>
             ) : (
@@ -363,9 +601,7 @@ export default function App() {
                     {isExpanded && (
                       <div className="space-y-4 border-t border-slate-800 bg-slate-950/50 p-4 text-xs">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-slate-400">
-                            Branch / PR Target:
-                          </span>
+                          <span className="text-slate-400">Commit / PR Target:</span>
                           <a
                             href={run.branchOrPrUrl}
                             target="_blank"
@@ -456,8 +692,8 @@ export default function App() {
                         )}
                       </div>
                       <p className="mt-0.5 text-[11px] text-slate-500">
-                        mode: {r.mode} · formatting: {r.allowFormatting ? "on" : "off"} · metadata:{" "}
-                        {r.syncMetadata ? "sync" : "skip"}
+                        mode: {r.mode} · formatting: {r.allowFormatting ? "on" : "off"} · stamp:{" "}
+                        {r.updateGardenStamp !== false ? "on" : "off"}
                       </p>
                     </div>
                     <span

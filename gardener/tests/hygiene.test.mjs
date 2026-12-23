@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import {
+  applyGardenStamp,
   auditReadmeStructure,
   isAllowlistedPath,
   normalizeMarkdown,
@@ -66,6 +67,27 @@ test("auditReadmeStructure checks heading, links, and standard sections without 
   assert.equal(checks.find((c) => c.name === "markdown_whitespace_eof")?.status, "passed");
 });
 
+test("applyGardenStamp inserts and replaces existing maintenance block cleanly without duplicating", () => {
+  const initial = "# Demo\n\n## Overview\n\nBody.\n";
+  const first = applyGardenStamp(initial, {
+    timestampLabel: "2026-12-23 05:00 UTC",
+    docsAudited: 1,
+    checksPassed: 4,
+    totalChecks: 5,
+  });
+  assert.match(first, /<!-- repo-gardener:start -->/);
+  assert.match(first, /Last verified: 2026-12-23 05:00 UTC/);
+
+  const second = applyGardenStamp(first, {
+    timestampLabel: "2026-12-24 09:00 UTC",
+    docsAudited: 2,
+    checksPassed: 5,
+    totalChecks: 5,
+  });
+  assert.equal((second.match(/<!-- repo-gardener:start -->/g) || []).length, 1);
+  assert.match(second, /Last verified: 2026-12-24 09:00 UTC/);
+});
+
 test("runSafeHygieneChecks respects dryRun and never modifies workflow or code files", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hygiene-test-"));
   try {
@@ -73,15 +95,25 @@ test("runSafeHygieneChecks respects dryRun and never modifies workflow or code f
     fs.mkdirSync(path.join(tmpDir, ".github", "workflows"), { recursive: true });
     fs.writeFileSync(path.join(tmpDir, ".github", "workflows", "ci.yml"), "name: CI   ", "utf8");
 
-    const dry = runSafeHygieneChecks(tmpDir, { allowFormatting: true }, { dryRun: true });
+    const fixedNow = new Date("2026-12-23T06:00:00.000Z");
+    const dry = runSafeHygieneChecks(
+      tmpDir,
+      { allowFormatting: true, updateGardenStamp: true },
+      { dryRun: true, now: fixedNow }
+    );
     assert.equal(dry.hasChanges, true);
     assert.deepEqual(dry.filesChanged, ["README.md"]);
     assert.equal(fs.readFileSync(path.join(tmpDir, "README.md"), "utf8"), "# Test   \n\n## Overview\nBody");
 
-    const live = runSafeHygieneChecks(tmpDir, { allowFormatting: true }, { dryRun: false });
+    const live = runSafeHygieneChecks(
+      tmpDir,
+      { allowFormatting: true, updateGardenStamp: true },
+      { dryRun: false, now: fixedNow }
+    );
     assert.equal(live.hasChanges, true);
     assert.deepEqual(live.filesChanged, ["README.md"]);
-    assert.equal(fs.readFileSync(path.join(tmpDir, "README.md"), "utf8"), "# Test\n\n## Overview\nBody\n");
+    const updatedReadme = fs.readFileSync(path.join(tmpDir, "README.md"), "utf8");
+    assert.match(updatedReadme, /Last verified: 2026-12-23 06:00 UTC/);
     assert.equal(fs.readFileSync(path.join(tmpDir, ".github", "workflows", "ci.yml"), "utf8"), "name: CI   ");
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

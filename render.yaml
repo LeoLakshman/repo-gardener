@@ -1,7 +1,12 @@
 services:
   - type: web
-    name: repo-gardener-dashboard
-    runtime: static
-    buildCommand: cd dashboard && npm ci && npm run build
-    staticPublishPath: dashboard/dist
+    name: repo-gardener-app
+    runtime: node
+    plan: free
+    buildCommand: npm --prefix dashboard ci && npm --prefix dashboard run build
+    startCommand: node gardener/server.mjs
+    healthCheckPath: /api/health
     autoDeployTrigger: commit
+    envVars:
+      - key: GARDEN_TOKEN
+        sync: false
