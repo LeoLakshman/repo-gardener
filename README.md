@@ -1,5 +1,10 @@
 # Repo Gardener (`LeoLakshman`)
 
+[![Live Progress Dashboard](https://img.shields.io/badge/Live%20Dashboard-Render%20Static%20Site-00b894?style=for-the-badge&logo=render&logoColor=white)](https://repo-gardener-dashboard.onrender.com)
+[![GitHub Actions CI](https://img.shields.io/badge/GitHub%20Actions-CI%20%2B%20Daily%20Cron-2088FF?style=for-the-badge&logo=githubactions&logoColor=white)](https://github.com/LeoLakshman/repo-gardener/actions)
+
+> **Live Public Dashboard:** [https://repo-gardener-dashboard.onrender.com](https://repo-gardener-dashboard.onrender.com) *(auto-rebuilds whenever `state/rotation.json` or `logs/runs.json` updates on `main`)*
+
 Automated daily repository hygiene orchestrator across a rotating roster of `LeoLakshman` repositories, paired with a live **Vite + React + Tailwind** audit dashboard published as a Static Site on **Render**.
 
 ---
