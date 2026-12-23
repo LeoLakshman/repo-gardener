@@ -23,7 +23,7 @@ const MIME_TYPES = {
 };
 
 function getToken() {
-  return process.env.GARDEN_TOKEN || process.env.GH_TOKEN || "";
+  return process.env.GARDEN_TOKEN || process.env.GARGEN_TOKEN || process.env.GH_TOKEN || "";
 }
 
 function sendJson(res, statusCode, payload) {
