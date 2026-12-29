@@ -3,13 +3,9 @@ import assert from "node:assert/strict";
 
 import { createServer } from "../server.mjs";
 
-test("control server exposes /api/health, /api/token-check, and surfaces dispatch errors clearly", async () => {
+test("control server uses canonical GARDEN_TOKEN and reports clear diagnostics when missing", async () => {
   const prevGarden = process.env.GARDEN_TOKEN;
-  const prevGargen = process.env.GARGEN_TOKEN;
-  const prevGh = process.env.GH_TOKEN;
   delete process.env.GARDEN_TOKEN;
-  delete process.env.GARGEN_TOKEN;
-  delete process.env.GH_TOKEN;
 
   const server = createServer();
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -22,12 +18,15 @@ test("control server exposes /api/health, /api/token-check, and surfaces dispatc
     const health = await healthRes.json();
     assert.equal(health.status, "ok");
     assert.equal(health.hasToken, false);
+    assert.equal(health.tokenEnvName, null);
+    assert.match(health.warning, /GARDEN_TOKEN is missing/);
     assert.equal(health.gitAuthorEmail, "70107094+LeoLakshman@users.noreply.github.com");
 
     const tokenRes = await fetch(`${baseUrl}/api/token-check`);
     assert.equal(tokenRes.status, 401);
     const tokenBody = await tokenRes.json();
     assert.equal(tokenBody.valid, false);
+    assert.match(tokenBody.note, /GARDEN_TOKEN/);
 
     const dispatchRes = await fetch(`${baseUrl}/api/dispatch`, {
       method: "POST",
@@ -41,7 +40,5 @@ test("control server exposes /api/health, /api/token-check, and surfaces dispatc
   } finally {
     await new Promise((resolve) => server.close(resolve));
     if (prevGarden !== undefined) process.env.GARDEN_TOKEN = prevGarden;
-    if (prevGargen !== undefined) process.env.GARGEN_TOKEN = prevGargen;
-    if (prevGh !== undefined) process.env.GH_TOKEN = prevGh;
   }
 });

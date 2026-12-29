@@ -29,16 +29,11 @@ const MIME_TYPES = {
 };
 
 function getTokenInfo() {
-  if (process.env.GARDEN_TOKEN) {
-    return { token: process.env.GARDEN_TOKEN, envName: "GARDEN_TOKEN" };
-  }
-  if (process.env.GARGEN_TOKEN) {
-    return { token: process.env.GARGEN_TOKEN, envName: "GARGEN_TOKEN (alias — rename to GARDEN_TOKEN)" };
-  }
-  if (process.env.GH_TOKEN) {
-    return { token: process.env.GH_TOKEN, envName: "GH_TOKEN" };
-  }
-  return { token: "", envName: null };
+  const token = process.env.GARDEN_TOKEN || "";
+  return {
+    token,
+    envName: token ? "GARDEN_TOKEN" : null,
+  };
 }
 
 function sendJson(res, statusCode, payload) {
@@ -129,6 +124,9 @@ export function createServer() {
           owner,
           hasToken: Boolean(token),
           tokenEnvName: envName,
+          warning: token
+            ? null
+            : "GARDEN_TOKEN is missing; set GARDEN_TOKEN in environment variables to enable /api/dispatch.",
           gitAuthorEmail: authorEmail,
         });
       }
@@ -138,6 +136,9 @@ export function createServer() {
         return sendJson(res, result.valid ? 200 : result.statusCode || 400, {
           ...result,
           tokenEnvName: envName,
+          note: result.valid
+            ? "GARDEN_TOKEN is active."
+            : "GARDEN_TOKEN is missing or invalid; set GARDEN_TOKEN in environment variables.",
         });
       }
 
@@ -283,6 +284,10 @@ export function createServer() {
 }
 
 if (import.meta.url === new URL(process.argv[1], "file://").href) {
+  const { token } = getTokenInfo();
+  if (!token) {
+    console.warn("[repo-gardener] WARNING: GARDEN_TOKEN is not set in environment variables.");
+  }
   const server = createServer();
   server.listen(PORT, "0.0.0.0", () => {
     console.log(`repo-gardener control dashboard listening on http://0.0.0.0:${PORT}`);
