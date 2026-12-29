@@ -12,6 +12,7 @@ export function syncDashboardData(rootDir = ROOT_DIR) {
   const mappings = [
     [path.join(rootDir, "config", "repos.json"), path.join(targetDir, "repos.json")],
     [path.join(rootDir, "state", "rotation.json"), path.join(targetDir, "rotation.json")],
+    [path.join(rootDir, "state", "health-report.json"), path.join(targetDir, "health-report.json")],
     [path.join(rootDir, "logs", "runs.json"), path.join(targetDir, "runs.json")],
   ];
 

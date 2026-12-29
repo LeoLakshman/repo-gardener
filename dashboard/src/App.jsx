@@ -10,9 +10,9 @@ import {
   FileText,
   Filter,
   GitCommitHorizontal,
-  GitPullRequest,
   Play,
   RefreshCw,
+  ShieldAlert,
   ShieldCheck,
   Sprout,
   XCircle,
@@ -43,6 +43,8 @@ function StatusBadge({ status }) {
     "no-op": "bg-sky-500/15 text-sky-300 border-sky-500/30",
     failed: "bg-rose-500/15 text-rose-300 border-rose-500/30",
     completed: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+    success: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+    failure: "bg-rose-500/15 text-rose-300 border-rose-500/30",
     in_progress: "bg-amber-500/15 text-amber-300 border-amber-500/30",
     queued: "bg-sky-500/15 text-sky-300 border-sky-500/30",
   };
@@ -50,6 +52,7 @@ function StatusBadge({ status }) {
     updated: <CheckCircle2 className="h-3.5 w-3.5" />,
     "no-op": <Clock className="h-3.5 w-3.5" />,
     failed: <XCircle className="h-3.5 w-3.5" />,
+    failure: <XCircle className="h-3.5 w-3.5" />,
   };
   return (
     <span
@@ -71,12 +74,35 @@ function computeNextInRotation(config, rotation) {
   return enabled[nextIdx]?.name || "None";
 }
 
+function describeTargetOutcome(run) {
+  if (!run) return "";
+  if (run.targetOutcome === "committed_to_main" || (run.status === "updated" && run.mode === "direct")) {
+    return "Committed directly to main";
+  }
+  if (run.targetOutcome === "opened_pr" || (run.status === "updated" && run.mode === "pr")) {
+    return "Opened PR branch (unmerged — merge to main for contribution graph)";
+  }
+  if (run.targetOutcome === "pushed_branch" || (run.status === "updated" && run.mode === "branch")) {
+    return "Pushed non-main branch (not on main yet)";
+  }
+  if (run.status === "no-op") {
+    return "No-op (already clean)";
+  }
+  if (run.status === "failed") {
+    return "Failed";
+  }
+  return run.mode;
+}
+
 export default function App() {
   const [runs, setRuns] = useState([]);
   const [rotation, setRotation] = useState({ lastIndex: -1, lastRunAt: null, history: [] });
   const [config, setConfig] = useState({ owner: "LeoLakshman", repos: [] });
   const [workflowRuns, setWorkflowRuns] = useState([]);
   const [hasServerToken, setHasServerToken] = useState(null);
+  const [tokenEnvName, setTokenEnvName] = useState(null);
+  const [tokenCheck, setTokenCheck] = useState(null);
+  const [gitAuthorEmail, setGitAuthorEmail] = useState("70107094+LeoLakshman@users.noreply.github.com");
   const [dataSource, setDataSource] = useState("loading");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -108,6 +134,8 @@ export default function App() {
           setRotation(payload.rotation || {});
           setConfig(payload.config || { owner: "LeoLakshman", repos: [] });
           setHasServerToken(Boolean(payload.hasToken));
+          setTokenEnvName(payload.tokenEnvName || null);
+          if (payload.gitAuthorEmail) setGitAuthorEmail(payload.gitAuthorEmail);
           setDataSource(payload.source || "server");
           loadedFromServer = true;
         }
@@ -128,13 +156,18 @@ export default function App() {
       }
 
       try {
-        const wfRes = await fetch("/api/workflows", { cache: "no-store" });
+        const [wfRes, tkRes] = await Promise.all([
+          fetch("/api/workflows", { cache: "no-store" }),
+          fetch("/api/token-check", { cache: "no-store" }),
+        ]);
         if (wfRes.ok) {
           const wfJson = await wfRes.json();
           setWorkflowRuns(Array.isArray(wfJson.runs) ? wfJson.runs : []);
         }
+        const tkJson = await tkRes.json();
+        setTokenCheck(tkJson);
       } catch {
-        // Ignore if running without control API
+        // Ignore if running standalone static build
       }
     } catch (err) {
       setError(err.message || "Failed to load repo-gardener state.");
@@ -164,7 +197,7 @@ export default function App() {
     if (!hasActiveWorkflow) return undefined;
     const id = setInterval(() => {
       loadAll();
-    }, 5000);
+    }, 4500);
     return () => clearInterval(id);
   }, [hasActiveWorkflow]);
 
@@ -186,20 +219,25 @@ export default function App() {
       if (!res.ok) {
         setDispatchBanner({
           type: "error",
-          message: data.error || "Failed to start maintenance workflow.",
-          needsToken: Boolean(data.needsToken),
+          httpStatus: data.httpStatus || res.status,
+          message: `Dispatch failed (HTTP ${data.httpStatus || res.status}): ${data.error || "Unknown error"}`,
+          workflowUrl: `https://github.com/${config.owner || "LeoLakshman"}/repo-gardener/actions/workflows/daily-garden.yml`,
         });
       } else {
         setDispatchBanner({
           type: "success",
-          message: `${data.message} Polling GitHub Actions status automatically...`,
+          httpStatus: data.httpStatus || res.status,
+          message: `${data.message} Polling GitHub Actions & logs automatically...`,
+          workflowUrl: data.workflowUrl,
         });
         setTimeout(() => loadAll(), 2500);
       }
     } catch (err) {
       setDispatchBanner({
         type: "error",
-        message: err.message || "Control API unreachable.",
+        httpStatus: 0,
+        message: `Network error contacting /api/dispatch: ${err.message}`,
+        workflowUrl: `https://github.com/${config.owner || "LeoLakshman"}/repo-gardener/actions/workflows/daily-garden.yml`,
       });
     } finally {
       setDispatching(false);
@@ -240,8 +278,8 @@ export default function App() {
                 Repo Gardener
               </h1>
               <p className="text-xs text-slate-400">
-                Autonomous Daily Maintenance & Instant Hygiene Console · Owner:{" "}
-                <span className="font-mono text-emerald-300">{config.owner || "LeoLakshman"}</span>
+                Owner: <span className="font-mono text-emerald-300">{config.owner || "LeoLakshman"}</span> · Author:{" "}
+                <span className="font-mono text-slate-300">{gitAuthorEmail}</span>
               </p>
             </div>
           </div>
@@ -278,21 +316,35 @@ export default function App() {
                 Instant Maintenance Launcher
               </h2>
               <p className="mt-1 text-xs text-slate-400">
-                Run automated Markdown hygiene & verification stamp tweaks immediately — one project, the next in rotation, or all {enabledRepos.length} repositories at once — or let the daily 09:00 UTC schedule run unattended.
+                Direct commits push as verified author <span className="font-mono text-emerald-300">{gitAuthorEmail}</span> on <span className="font-mono text-slate-300">main</span>. Scheduled cron runs daily at 09:00 UTC (+ 14:30 UTC fallback health check).
               </p>
             </div>
 
-            {hasServerToken !== null && (
-              <span
-                className={`rounded-full border px-3 py-1 text-xs font-medium ${
-                  hasServerToken
-                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                    : "border-amber-500/30 bg-amber-500/10 text-amber-200"
-                }`}
-              >
-                {hasServerToken ? "Runner Token Ready" : "Set GARDEN_TOKEN on Render"}
-              </span>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {tokenCheck && (
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium ${
+                    tokenCheck.valid
+                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                      : "border-rose-500/40 bg-rose-500/10 text-rose-200"
+                  }`}
+                >
+                  {tokenCheck.valid ? (
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                  ) : (
+                    <ShieldAlert className="h-3.5 w-3.5" />
+                  )}
+                  {tokenCheck.valid
+                    ? `Token Verified (${tokenEnvName || "GARDEN_TOKEN"})`
+                    : `Token Invalid (HTTP ${tokenCheck.statusCode}): ${tokenCheck.reason}`}
+                </span>
+              )}
+              {hasServerToken && !tokenCheck && (
+                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
+                  Runner Token Ready ({tokenEnvName})
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
@@ -338,7 +390,7 @@ export default function App() {
                 onChange={(e) => setRunMode(e.target.value)}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
               >
-                <option value="direct">Direct Auto-Commit (No Approval)</option>
+                <option value="direct">Direct Auto-Commit to main</option>
                 <option value="pr">Open Pull Request</option>
                 <option value="branch">Commit to Non-Main Branch</option>
               </select>
@@ -365,7 +417,7 @@ export default function App() {
               >
                 <Play className={`h-3.5 w-3.5 ${dispatching ? "animate-pulse" : ""}`} />
                 {dispatching
-                  ? "Starting..."
+                  ? "Dispatching..."
                   : scope === "all"
                     ? `Maintain All ${enabledRepos.length} Repos`
                     : "Start Maintenance Now"}
@@ -378,7 +430,7 @@ export default function App() {
               className={`mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 text-xs ${
                 dispatchBanner.type === "success"
                   ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
-                  : "border-amber-500/40 bg-amber-500/10 text-amber-200"
+                  : "border-rose-500/40 bg-rose-500/10 text-rose-200"
               }`}
             >
               <div className="flex items-center gap-2">
@@ -386,12 +438,12 @@ export default function App() {
                 <span>{dispatchBanner.message}</span>
               </div>
               <a
-                href={`https://github.com/${config.owner || "LeoLakshman"}/repo-gardener/actions/workflows/daily-garden.yml`}
+                href={dispatchBanner.workflowUrl}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 font-medium underline"
               >
-                Open GitHub Actions
+                Inspect GitHub Actions Run
                 <ExternalLink className="h-3.5 w-3.5" />
               </a>
             </div>
@@ -453,18 +505,18 @@ export default function App() {
 
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
             <div className="flex items-center justify-between text-xs text-slate-400">
-              <span>Last Run Status</span>
+              <span>Last Run Outcome</span>
               <Clock className="h-4 w-4 text-amber-400" />
             </div>
-            <div className="mt-2">
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
               {kpis.lastRun ? (
                 <StatusBadge status={kpis.lastRun.status} />
               ) : (
                 <span className="text-sm font-medium text-slate-300">Awaiting first run</span>
               )}
             </div>
-            <p className="mt-2 truncate text-xs text-slate-500">
-              {kpis.lastRun ? kpis.lastRun.repo : "Schedule: Daily 09:00 UTC"}
+            <p className="mt-2 truncate text-xs text-slate-400" title={describeTargetOutcome(kpis.lastRun)}>
+              {kpis.lastRun ? `${kpis.lastRun.repo} · ${describeTargetOutcome(kpis.lastRun)}` : "Schedule: Daily 09:00 UTC"}
             </p>
           </div>
 
@@ -549,10 +601,7 @@ export default function App() {
               <div className="rounded-xl border border-dashed border-slate-800 bg-slate-900/40 p-8 text-center">
                 <Sprout className="mx-auto h-8 w-8 text-emerald-400/70" />
                 <p className="mt-3 text-sm font-medium text-slate-200">
-                  No hygiene runs recorded yet
-                </p>
-                <p className="mt-1 text-xs text-slate-400">
-                  Click <strong className="text-emerald-300">Start Maintenance Now</strong> above or let the daily 09:00 UTC automation populate this audit feed.
+                  No hygiene runs match current filters
                 </p>
               </div>
             ) : (
@@ -582,10 +631,15 @@ export default function App() {
                           <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-[11px] text-slate-300">
                             {run.mode}
                           </span>
+                          {run.countsForGraph && (
+                            <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                              graph-verified author
+                            </span>
+                          )}
                         </div>
                         <p className="pl-6 text-xs text-slate-300">{run.summary}</p>
                         <p className="pl-6 font-mono text-[11px] text-slate-500">
-                          {run.runId} · {new Date(run.timestamp).toLocaleString()}
+                          {run.runId} · {new Date(run.timestamp).toLocaleString()} · {describeTargetOutcome(run)}
                         </p>
                       </div>
 
@@ -611,6 +665,13 @@ export default function App() {
                             {run.branchOrPrUrl}
                             <ExternalLink className="h-3.5 w-3.5" />
                           </a>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <span className="text-slate-400">Commit Author Email:</span>
+                          <span className="font-mono text-slate-200">
+                            {run.authorEmail || "repo-gardener[bot]@users.noreply.github.com (legacy bot)"}
+                          </span>
                         </div>
 
                         <div>

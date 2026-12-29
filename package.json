@@ -11,7 +11,7 @@
     "dry-run:all": "node gardener/scripts/maintain.mjs --all --dry-run",
     "start": "node gardener/server.mjs",
     "test": "node --test gardener/tests/*.test.mjs",
-    "check": "node --check gardener/scripts/maintain.mjs && node --check gardener/server.mjs && node --check gardener/lib/rotation.mjs && node --check gardener/lib/hygiene.mjs && node --check gardener/lib/github.mjs",
+    "check": "node --check gardener/scripts/maintain.mjs && node --check gardener/scripts/daily-activity-check.mjs && node --check gardener/server.mjs && node --check gardener/lib/rotation.mjs && node --check gardener/lib/hygiene.mjs && node --check gardener/lib/github.mjs",
     "dashboard:install": "npm --prefix dashboard ci",
     "dashboard:sync-data": "node gardener/scripts/sync-dashboard-data.mjs",
     "dashboard:dev": "npm run dashboard:sync-data && npm --prefix dashboard run dev",

@@ -5,7 +5,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { loadJson } from "./lib/rotation.mjs";
-import { listWorkflowRuns, triggerWorkflowDispatch } from "./lib/github.mjs";
+import {
+  DEFAULT_GIT_AUTHOR,
+  GitHubApiError,
+  listWorkflowRuns,
+  triggerWorkflowDispatch,
+  verifyGitHubTokenStatus,
+} from "./lib/github.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, "..");
@@ -22,8 +28,17 @@ const MIME_TYPES = {
   ".ico": "image/x-icon",
 };
 
-function getToken() {
-  return process.env.GARDEN_TOKEN || process.env.GARGEN_TOKEN || process.env.GH_TOKEN || "";
+function getTokenInfo() {
+  if (process.env.GARDEN_TOKEN) {
+    return { token: process.env.GARDEN_TOKEN, envName: "GARDEN_TOKEN" };
+  }
+  if (process.env.GARGEN_TOKEN) {
+    return { token: process.env.GARGEN_TOKEN, envName: "GARGEN_TOKEN (alias — rename to GARDEN_TOKEN)" };
+  }
+  if (process.env.GH_TOKEN) {
+    return { token: process.env.GH_TOKEN, envName: "GH_TOKEN" };
+  }
+  return { token: "", envName: null };
 }
 
 function sendJson(res, statusCode, payload) {
@@ -103,7 +118,8 @@ export function createServer() {
     const urlPath = (req.url || "/").split("?")[0];
     const config = loadJson(path.join(ROOT_DIR, "config", "repos.json"));
     const owner = config.owner || "LeoLakshman";
-    const token = getToken();
+    const { token, envName } = getTokenInfo();
+    const authorEmail = config.gitAuthor?.email || DEFAULT_GIT_AUTHOR.email;
 
     try {
       if (req.method === "GET" && urlPath === "/api/health") {
@@ -112,37 +128,58 @@ export function createServer() {
           service: "repo-gardener-control",
           owner,
           hasToken: Boolean(token),
+          tokenEnvName: envName,
+          gitAuthorEmail: authorEmail,
+        });
+      }
+
+      if (req.method === "GET" && urlPath === "/api/token-check") {
+        const result = await verifyGitHubTokenStatus({ owner, token });
+        return sendJson(res, result.valid ? 200 : result.statusCode || 400, {
+          ...result,
+          tokenEnvName: envName,
         });
       }
 
       if (req.method === "GET" && urlPath === "/api/state") {
-        const [cfg, rot, runs] = await Promise.all([
+        const [cfg, rot, runs, healthReportRes] = await Promise.all([
           fetchJsonWithLocalFallback(owner, "config/repos.json"),
           fetchJsonWithLocalFallback(owner, "state/rotation.json"),
           fetchJsonWithLocalFallback(owner, "logs/runs.json"),
+          fetchJsonWithLocalFallback(owner, "state/health-report.json").catch(() => ({
+            data: null,
+            source: "none",
+          })),
         ]);
         return sendJson(res, 200, {
           owner,
           hasToken: Boolean(token),
+          tokenEnvName: envName,
+          gitAuthorEmail: authorEmail,
           source: runs.source,
           config: cfg.data,
           rotation: rot.data,
           runs: Array.isArray(runs.data) ? runs.data : [],
+          healthReport: healthReportRes.data,
         });
       }
 
       if (req.method === "GET" && urlPath === "/api/workflows") {
         try {
-          const runsUrl = `https://api.github.com/repos/${owner}/repo-gardener/actions/workflows/daily-garden.yml/runs?per_page=8`;
           if (token) {
             const runs = await listWorkflowRuns({ owner, token });
-            return sendJson(res, 200, { runs });
+            return sendJson(res, 200, { runs, httpStatus: 200 });
           }
+          const runsUrl = `https://api.github.com/repos/${owner}/repo-gardener/actions/workflows/daily-garden.yml/runs?per_page=8`;
           const publicRes = await fetch(runsUrl, {
             headers: { Accept: "application/vnd.github+json" },
           });
           if (!publicRes.ok) {
-            return sendJson(res, 200, { runs: [] });
+            return sendJson(res, publicRes.status, {
+              runs: [],
+              httpStatus: publicRes.status,
+              error: `GitHub returned HTTP ${publicRes.status}`,
+            });
           }
           const payload = await publicRes.json();
           const runs = (payload.workflow_runs || []).map((r) => ({
@@ -155,9 +192,13 @@ export function createServer() {
             updatedAt: r.updated_at,
             displayTitle: r.display_title,
           }));
-          return sendJson(res, 200, { runs });
-        } catch {
-          return sendJson(res, 200, { runs: [] });
+          return sendJson(res, 200, { runs, httpStatus: 200 });
+        } catch (err) {
+          return sendJson(res, err.statusCode || 502, {
+            runs: [],
+            httpStatus: err.statusCode || 502,
+            error: err.details || err.message,
+          });
         }
       }
 
@@ -165,8 +206,9 @@ export function createServer() {
         if (!token) {
           return sendJson(res, 400, {
             needsToken: true,
+            httpStatus: 400,
             error:
-              "GARDEN_TOKEN is not set in Render Environment Variables yet. Add GARDEN_TOKEN on Render (with workflow + repo write scopes) so this button can launch GitHub Actions directly.",
+              "GARDEN_TOKEN is not set in Render Environment Variables yet. Add GARDEN_TOKEN on Render (with Actions + Contents write scopes) so this button can launch GitHub Actions directly.",
           });
         }
 
@@ -179,10 +221,14 @@ export function createServer() {
         if (scope === "repo") {
           const valid = (config.repos || []).some((r) => r.name === repoName && r.enabled !== false);
           if (!valid) {
-            return sendJson(res, 400, { error: `Invalid or disabled repository '${repoName}'.` });
+            return sendJson(res, 400, {
+              httpStatus: 400,
+              error: `Invalid or disabled repository '${repoName}'.`,
+            });
           }
         }
 
+        const dispatchedAt = new Date().toISOString();
         const dispatchResult = await triggerWorkflowDispatch({
           owner,
           repo: "repo-gardener",
@@ -197,21 +243,41 @@ export function createServer() {
           },
         });
 
+        // Wait briefly so GitHub registers the queued workflow run and return its run URL
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        let latestRun = null;
+        try {
+          const runs = await listWorkflowRuns({ owner, token, perPage: 3 });
+          latestRun = runs.find((r) => r.event === "workflow_dispatch") || runs[0] || null;
+        } catch {
+          latestRun = null;
+        }
+
         return sendJson(res, 202, {
           ok: true,
+          httpStatus: dispatchResult.httpStatus,
+          dispatchedAt,
+          workflowUrl:
+            latestRun?.htmlUrl ||
+            `https://github.com/${owner}/repo-gardener/actions/workflows/daily-garden.yml`,
+          workflowRun: latestRun,
           message:
             scope === "all"
-              ? "Dispatched immediate maintenance across all enabled repositories."
+              ? `HTTP ${dispatchResult.httpStatus}: Dispatched maintenance across all enabled repositories.`
               : scope === "repo"
-                ? `Dispatched immediate maintenance for ${repoName}.`
-                : "Dispatched maintenance for the next repository in rotation.",
+                ? `HTTP ${dispatchResult.httpStatus}: Dispatched maintenance for ${repoName} (mode: ${mode}${dryRun ? ", dry-run" : ""}).`
+                : `HTTP ${dispatchResult.httpStatus}: Dispatched maintenance for next repository in rotation (mode: ${mode}${dryRun ? ", dry-run" : ""}).`,
           ...dispatchResult,
         });
       }
 
       return serveStatic(urlPath, res);
     } catch (err) {
-      return sendJson(res, 500, { error: err.message || "Internal server error" });
+      const status = err instanceof GitHubApiError ? err.statusCode : 500;
+      return sendJson(res, status, {
+        httpStatus: status,
+        error: err.details || err.message || "Internal server error",
+      });
     }
   });
 }

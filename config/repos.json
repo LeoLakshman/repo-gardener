@@ -2,6 +2,10 @@
   "owner": "LeoLakshman",
   "defaultBranch": "main",
   "maxLogEntries": 200,
+  "gitAuthor": {
+    "name": "LeoLakshman",
+    "email": "70107094+LeoLakshman@users.noreply.github.com"
+  },
   "repos": [
     {
       "name": "retail-demand-forecast-lakehouse",

@@ -16,8 +16,9 @@ Autonomous daily repository hygiene orchestrator across `LeoLakshman` repositori
   - **Next in Rotation** (1 repository)
   - **Single Project** (pick any repository)
   - **All Projects at Once** (`--all` batch pass across all 12 enabled repositories)
-- **Daily Autonomous Tweaks Without Manual Approval:**
-  - Scheduled GitHub Action runs daily at **09:00 UTC** using `mode: "direct"` (non-force fast-forward commit to `main`) so repositories receive real daily hygiene verification without sitting in open PRs.
+- **Daily Autonomous Tweaks Without Manual Approval & Verified Author Attribution:**
+  - Scheduled GitHub Action runs daily at **09:00 UTC** using `mode: "direct"` (non-force fast-forward commit to `main`) with verified commit author `LeoLakshman <70107094+LeoLakshman@users.noreply.github.com>`.
+  - Native fallback health workflow ([daily-activity-check.yml](file:///Users/leo/Desktop/Resume%20projects%20/repo-gardener/.github/workflows/daily-activity-check.yml)) runs at **14:30 UTC** using built-in `GITHUB_TOKEN` and updates `state/health-report.json` **only when needed** (e.g., if `daily-garden.yml` missed a run or metrics drifted — avoiding empty commit spam).
   - Safe, allowlisted checks only: Markdown whitespace/EOF normalization, README structure/link checks, optional GitHub topics/description sync, and a factual bounded verification stamp (`<!-- repo-gardener:start --> ... <!-- repo-gardener:end -->`) in `README.md`.
   - Never force-pushes and strictly blocks `.github/workflows/**`, `.env*`, keys, secrets, lockfiles, and source code.
   - Any repository can be switched back to `"mode": "pr"` or `"mode": "branch"` anytime in `config/repos.json` or from the UI selector.

@@ -14,6 +14,7 @@ import {
 } from "../lib/rotation.mjs";
 import { runSafeHygieneChecks } from "../lib/hygiene.mjs";
 import {
+  DEFAULT_GIT_AUTHOR,
   buildGardenBranchName,
   cloneRepoToTemp,
   commitAndPushBranch,
@@ -82,6 +83,8 @@ async function processSingleRepo({
   baseBranch,
   repoConfig,
   overrideMode,
+  authorName,
+  authorEmail,
   token,
   dryRun,
 }) {
@@ -114,11 +117,14 @@ async function processSingleRepo({
 
     const checksRun = [...hygieneResult.checksRun, metaResult.check];
     let status = "no-op";
+    let targetOutcome = "no_op";
     let branchOrPrUrl = `https://github.com/${owner}/${repoName}`;
-    let summary = `Checked ${repoName}; repository already clean (no changes needed).`;
+    let summary = `Checked ${repoName}; repository already clean (no-op on ${baseBranch}).`;
+    let countsForGraph = false;
 
     if (dryRun) {
       status = hygieneResult.hasChanges || metaResult.updated ? "updated" : "no-op";
+      targetOutcome = hygieneResult.hasChanges ? `dry_run_${resolvedMode}` : "no_op";
       summary = `[DRY RUN] Inspected ${repoName} (${resolvedMode}): ${hygieneResult.filesChanged.length} file(s) would change.`;
     } else if (hygieneResult.hasChanges || metaResult.updated) {
       status = "updated";
@@ -134,10 +140,14 @@ async function processSingleRepo({
             commitMessage: `chore(hygiene): automated repo-gardener verification (${runId})`,
             filesToStage: hygieneResult.filesChanged,
             explicitAllowlist: repoConfig.allowlistedPaths || [],
+            authorName,
+            authorEmail,
           });
           if (pushed) {
+            targetOutcome = "committed_to_main";
+            countsForGraph = true;
             branchOrPrUrl = `https://github.com/${owner}/${repoName}/commit/${commitSha}`;
-            summary = `Committed direct hygiene update (${commitSha}) across ${hygieneResult.filesChanged.length} file(s).`;
+            summary = `Committed directly to ${baseBranch} (${commitSha}) as ${authorName} <${authorEmail}> across ${hygieneResult.filesChanged.length} file(s).`;
           }
         } else {
           const branchName = buildGardenBranchName(repoName, now);
@@ -147,10 +157,13 @@ async function processSingleRepo({
             commitMessage: `chore(hygiene): normalize markdown formatting (${runId})`,
             filesToStage: hygieneResult.filesChanged,
             explicitAllowlist: repoConfig.allowlistedPaths || [],
+            authorName,
+            authorEmail,
           });
 
           if (pushed) {
             if (resolvedMode === "pr") {
+              targetOutcome = "opened_pr";
               branchOrPrUrl = await createOrFindPullRequest({
                 owner,
                 repoName,
@@ -166,14 +179,16 @@ async function processSingleRepo({
                   diffStats: hygieneResult.diffStats,
                 }),
               });
-              summary = `Opened PR with hygiene updates on ${hygieneResult.filesChanged.length} file(s).`;
+              summary = `Opened PR on branch ${branchName} (unmerged; merge to ${baseBranch} for contribution graph credit).`;
             } else {
+              targetOutcome = "pushed_branch";
               branchOrPrUrl = `https://github.com/${owner}/${repoName}/tree/${branchName}`;
-              summary = `Committed hygiene updates to branch ${branchName}.`;
+              summary = `Committed hygiene updates to non-main branch ${branchName} (not merged into ${baseBranch}).`;
             }
           }
         }
       } else if (metaResult.updated) {
+        targetOutcome = "metadata_synced";
         summary = `Synced GitHub repository metadata (topics/description) for ${repoName}.`;
       }
     }
@@ -184,6 +199,9 @@ async function processSingleRepo({
       repo: repoName,
       status,
       mode: resolvedMode,
+      targetOutcome,
+      authorEmail,
+      countsForGraph,
       branchOrPrUrl,
       summary,
       filesChanged: hygieneResult.filesChanged,
@@ -197,6 +215,9 @@ async function processSingleRepo({
       repo: repoName,
       status: "failed",
       mode: resolvedMode,
+      targetOutcome: "failed",
+      authorEmail,
+      countsForGraph: false,
       branchOrPrUrl: `https://github.com/${owner}/${repoName}`,
       summary: `Maintenance run failed: ${err.message}`,
       filesChanged: [],
@@ -238,6 +259,8 @@ async function main() {
   const owner = config.owner || "LeoLakshman";
   const baseBranch = config.defaultBranch || "main";
   const maxLogEntries = Number(config.maxLogEntries || 200);
+  const authorName = process.env.GARDEN_GIT_NAME || config.gitAuthor?.name || DEFAULT_GIT_AUTHOR.name;
+  const authorEmail = process.env.GARDEN_GIT_EMAIL || config.gitAuthor?.email || DEFAULT_GIT_AUTHOR.email;
   const token = process.env.GH_TOKEN || process.env.GARDEN_TOKEN || "";
 
   let targets = [];
@@ -259,6 +282,8 @@ async function main() {
       baseBranch,
       repoConfig: target.repoConfig,
       overrideMode: cli.mode,
+      authorName,
+      authorEmail,
       token,
       dryRun: cli.dryRun,
     });
@@ -283,6 +308,7 @@ async function main() {
         {
           dryRun: true,
           scope: cli.all ? "all" : cli.repo ? "repo" : "next",
+          author: `${authorName} <${authorEmail}>`,
           count: records.length,
           previews: records,
         },

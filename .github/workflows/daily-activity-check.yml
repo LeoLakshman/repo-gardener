@@ -1,0 +1,62 @@
+name: Daily Activity & Health Check
+
+on:
+  schedule:
+    # Runs at 14:30 UTC daily as a fallback check after 09:00 UTC Daily Repo Gardener
+    - cron: "30 14 * * *"
+  workflow_dispatch:
+    inputs:
+      force_report:
+        description: "Force refreshing state/health-report.json even if Daily Repo Gardener already ran today"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: repo-gardener-health-fallback
+  cancel-in-progress: false
+
+jobs:
+  activity-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo-gardener
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify syntax and unit tests
+        run: |
+          npm run check
+          npm test
+
+      - name: Run fallback hygiene & activity check
+        env:
+          FORCE_REPORT: ${{ inputs.force_report }}
+        run: |
+          ARGS=()
+          if [ "$FORCE_REPORT" = "true" ]; then
+            ARGS+=("--force")
+          fi
+          node gardener/scripts/daily-activity-check.mjs "${ARGS[@]}"
+
+      - name: Commit health status report only when needed
+        run: |
+          git config user.name "LeoLakshman"
+          git config user.email "70107094+LeoLakshman@users.noreply.github.com"
+          git add state/health-report.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(health): update fallback daily activity status report"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          else
+            echo "No fallback status update needed — avoiding empty commit spam."
+          fi

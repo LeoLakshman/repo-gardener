@@ -3,6 +3,30 @@ import { isAllowlistedPath } from "./hygiene.mjs";
 
 const PROTECTED_BRANCHES = new Set(["main", "master"]);
 
+export const DEFAULT_GIT_AUTHOR = {
+  name: "LeoLakshman",
+  email: "70107094+LeoLakshman@users.noreply.github.com",
+};
+
+export class GitHubApiError extends Error {
+  constructor(statusCode, url, body) {
+    let parsedMessage = body;
+    try {
+      const parsed = JSON.parse(body);
+      if (parsed?.message) {
+        parsedMessage = parsed.message;
+      }
+    } catch {
+      // Keep raw body text
+    }
+    super(`GitHub API HTTP ${statusCode} for ${url}: ${parsedMessage}`);
+    this.name = "GitHubApiError";
+    this.statusCode = statusCode;
+    this.url = url;
+    this.details = parsedMessage;
+  }
+}
+
 function runGit(args, cwd) {
   return execFileSync("git", args, {
     cwd,
@@ -46,13 +70,15 @@ export function commitAndPushBranch({
   commitMessage,
   filesToStage,
   explicitAllowlist = [],
+  authorName = DEFAULT_GIT_AUTHOR.name,
+  authorEmail = DEFAULT_GIT_AUTHOR.email,
 }) {
   if (PROTECTED_BRANCHES.has(branchName)) {
     throw new Error(`Refusing to use commitAndPushBranch on protected branch '${branchName}'`);
   }
 
-  runGit(["config", "user.name", "repo-gardener[bot]"], repoDir);
-  runGit(["config", "user.email", "repo-gardener[bot]@users.noreply.github.com"], repoDir);
+  runGit(["config", "user.name", authorName], repoDir);
+  runGit(["config", "user.email", authorEmail], repoDir);
   runGit(["checkout", "-B", branchName], repoDir);
 
   const staged = stageVerifiedFiles(repoDir, filesToStage, explicitAllowlist);
@@ -76,9 +102,11 @@ export function pushDirectCommit({
   commitMessage,
   filesToStage,
   explicitAllowlist = [],
+  authorName = DEFAULT_GIT_AUTHOR.name,
+  authorEmail = DEFAULT_GIT_AUTHOR.email,
 }) {
-  runGit(["config", "user.name", "repo-gardener[bot]"], repoDir);
-  runGit(["config", "user.email", "repo-gardener[bot]@users.noreply.github.com"], repoDir);
+  runGit(["config", "user.name", authorName], repoDir);
+  runGit(["config", "user.email", authorEmail], repoDir);
 
   const staged = stageVerifiedFiles(repoDir, filesToStage, explicitAllowlist);
   if (!staged) {
@@ -99,7 +127,7 @@ export function pushDirectCommit({
 
 export async function githubRequest(url, token, options = {}) {
   if (!token) {
-    throw new Error("GH_TOKEN / GARDEN_TOKEN is required for GitHub API calls.");
+    throw new GitHubApiError(401, url, "GH_TOKEN / GARDEN_TOKEN is required for GitHub API calls.");
   }
 
   const res = await fetch(url, {
@@ -115,10 +143,10 @@ export async function githubRequest(url, token, options = {}) {
 
   if (!res.ok) {
     const body = await res.text();
-    throw new Error(`GitHub API ${res.status} for ${url}: ${body}`);
+    throw new GitHubApiError(res.status, url, body);
   }
   if (res.status === 204) {
-    return {};
+    return { httpStatus: 204 };
   }
   return res.json();
 }
@@ -244,7 +272,7 @@ export async function triggerWorkflowDispatch({
     method: "POST",
     body: JSON.stringify({ ref, inputs }),
   });
-  return { dispatched: true, workflow: workflowFile, ref, inputs };
+  return { dispatched: true, httpStatus: 204, workflow: workflowFile, ref, inputs };
 }
 
 export async function listWorkflowRuns({
@@ -266,4 +294,28 @@ export async function listWorkflowRuns({
     updatedAt: r.updated_at,
     displayTitle: r.display_title,
   }));
+}
+
+export async function verifyGitHubTokenStatus({ owner, repo = "repo-gardener", token }) {
+  if (!token) {
+    return { valid: false, statusCode: 401, reason: "Missing token" };
+  }
+  try {
+    const repoInfo = await githubRequest(
+      `https://api.github.com/repos/${owner}/${repo}`,
+      token,
+      { method: "GET" }
+    );
+    return {
+      valid: true,
+      statusCode: 200,
+      permissions: repoInfo.permissions || {},
+    };
+  } catch (err) {
+    return {
+      valid: false,
+      statusCode: err.statusCode || 500,
+      reason: err.details || err.message,
+    };
+  }
 }

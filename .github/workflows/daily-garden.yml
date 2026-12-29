@@ -83,8 +83,8 @@ jobs:
       - name: Commit updated rotation state & audit logs
         if: always() && inputs.dry_run != true
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "LeoLakshman"
+          git config user.email "70107094+LeoLakshman@users.noreply.github.com"
           git add state/rotation.json logs/runs.json
           if ! git diff --cached --quiet; then
             git commit -m "chore(gardener): record maintenance run in rotation state & audit log"

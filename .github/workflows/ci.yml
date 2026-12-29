@@ -25,7 +25,7 @@ jobs:
         run: |
           node -e '
             const fs = require("fs");
-            for (const p of ["config/repos.json", "state/rotation.json", "logs/runs.json"]) {
+            for (const p of ["config/repos.json", "state/rotation.json", "state/health-report.json", "logs/runs.json"]) {
               JSON.parse(fs.readFileSync(p, "utf8"));
             }
             console.log("All JSON manifests valid.");
